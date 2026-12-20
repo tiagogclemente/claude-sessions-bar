@@ -1,0 +1,37 @@
+/* Número ao lado do ícone do painel: total de sessões, ou quantas esperam você. */
+.csb-panel-box { spacing: 4px; }
+.csb-panel-count { font-size: 12px; font-weight: bold; }
+
+/* Painel em destaque quando alguma sessão espera você. */
+.csb-attention .csb-panel-count,
+.csb-attention .system-status-icon { color: #f6a35b; }
+
+.csb-menu { min-width: 380px; max-width: 520px; }
+
+.csb-session { padding-top: 6px; padding-bottom: 6px; }
+.csb-session-column { spacing: 2px; }
+.csb-session-top { spacing: 8px; }
+.csb-project { font-weight: bold; }
+.csb-muted { color: rgba(255, 255, 255, 0.6); font-size: 12px; }
+.csb-detail { color: rgba(255, 255, 255, 0.8); font-size: 12px; padding-left: 16px; }
+
+/* Bolinha de estado: laranja espera você, azul trabalha, cinza parada. */
+.csb-dot { width: 8px; height: 8px; border-radius: 4px; }
+.csb-dot-waiting { background-color: #f6a35b; }
+.csb-dot-working { background-color: #62a0ea; }
+.csb-dot-idle { background-color: rgba(255, 255, 255, 0.35); }
+
+.csb-request { padding-left: 28px; }
+.csb-request-column { spacing: 6px; }
+.csb-request-title { color: #f6a35b; font-size: 12px; font-weight: bold; }
+.csb-command {
+  font-family: monospace;
+  font-size: 12px;
+  background-color: rgba(0, 0, 0, 0.35);
+  border-radius: 6px;
+  padding: 6px 8px;
+}
+.csb-buttons { spacing: 6px; }
+.csb-button { padding: 4px 12px; font-size: 12px; }
+.csb-allow { background-color: #26a269; color: #ffffff; }
+.csb-deny { background-color: #c01c28; color: #ffffff; }

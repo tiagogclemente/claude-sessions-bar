@@ -1,0 +1,321 @@
+/* exported init, enable, disable */
+const { Clutter, Gio, GLib, GObject, Pango, St } = imports.gi;
+const Main = imports.ui.main;
+const MessageTray = imports.ui.messageTray;
+const PanelMenu = imports.ui.panelMenu;
+const PopupMenu = imports.ui.popupMenu;
+const ExtensionUtils = imports.misc.extensionUtils;
+
+const Me = ExtensionUtils.getCurrentExtension();
+const { SessionStore, STATE, elapsedText } = Me.imports.sessions;
+const { HookServer } = Me.imports.server;
+
+const LOG_PREFIX = '[Claude Sessions Bar]';
+
+/** Intervalo para tirar sessões mortas e atualizar o "há N min" do menu. */
+const REFRESH_SECONDS = 15;
+
+/** Texto e classe de estilo de cada estado. */
+const STATE_LABEL = {
+    [STATE.WAITING]: { text: 'esperando você', style: 'csb-dot-waiting' },
+    [STATE.WORKING]: { text: 'trabalhando', style: 'csb-dot-working' },
+    [STATE.IDLE]: { text: 'parada', style: 'csb-dot-idle' },
+};
+
+/** Ícone simbólico da pasta `icons/` da extensão. */
+function extensionIcon(fileName, size, styleClass) {
+    return new St.Icon({
+        gicon: Gio.icon_new_for_string(`${Me.path}/icons/${fileName}`),
+        icon_size: size,
+        style_class: styleClass,
+    });
+}
+
+/** Rótulo de uma linha, cortado com reticências quando não cabe. */
+function makeLabel(text, styleClass) {
+    const label = new St.Label({ text, style_class: styleClass, y_align: Clutter.ActorAlign.CENTER });
+    label.clutter_text.ellipsize = Pango.EllipsizeMode.END;
+    return label;
+}
+
+/**
+ * Notificações da extensão: uma fonte própria na bandeja de mensagens, com os
+ * botões Permitir e Negar nos pedidos de permissão.
+ */
+class Notifier {
+    constructor() {
+        this._source = null;
+        this._byRequest = new Map();
+        this._settings = new Gio.Settings({ schema_id: 'org.gnome.desktop.notifications' });
+    }
+
+    /** Diz se o "Não perturbe" do GNOME está ligado (avisos na tela desligados). */
+    _doNotDisturb() {
+        return !this._settings.get_boolean('show-banners');
+    }
+
+    /** Fonte criada na primeira notificação e recriada se a bandeja a destruiu. */
+    _ensureSource() {
+        if (this._source)
+            return this._source;
+        this._source = new MessageTray.Source('Claude Sessions Bar', 'utilities-terminal-symbolic');
+        this._source.connect('destroy', () => {
+            this._source = null;
+        });
+        Main.messageTray.add(this._source);
+        return this._source;
+    }
+
+    /**
+     * Pedido de permissão: notificação com Permitir e Negar.
+     *
+     * O GNOME mostra a urgência crítica mesmo com "Não perturbe" ligado; por
+     * isso ela só é usada quando os avisos estão liberados. Com "Não perturbe",
+     * o pedido entra só na lista de notificações, sem aparecer na tela, e o
+     * ícone laranja na barra continua indicando que há algo esperando.
+     */
+    request(session, request, resolve) {
+        const source = this._ensureSource();
+        const notification = new MessageTray.Notification(
+            source,
+            `${session.project}: ${request.tool} pede permissão`,
+            request.detail || 'Abra o painel para ver o pedido.');
+        notification.setUrgency(this._doNotDisturb()
+            ? MessageTray.Urgency.NORMAL
+            : MessageTray.Urgency.CRITICAL);
+        notification.addAction('Permitir', () => resolve(request.id, 'allow'));
+        notification.addAction('Negar', () => resolve(request.id, 'deny'));
+        notification.connect('destroy', () => this._byRequest.delete(request.id));
+        this._byRequest.set(request.id, notification);
+        source.showNotification(notification);
+    }
+
+    /** Tira a notificação de um pedido já respondido. */
+    resolved(request) {
+        const notification = this._byRequest.get(request.id);
+        this._byRequest.delete(request.id);
+        if (notification)
+            notification.destroy();
+    }
+
+    /** Aviso simples, sem botões. */
+    info(title, body) {
+        const source = this._ensureSource();
+        const notification = new MessageTray.Notification(source, title, body);
+        notification.setTransient(true);
+        source.showNotification(notification);
+    }
+
+    destroy() {
+        this._byRequest.clear();
+        if (this._source)
+            this._source.destroy();
+        this._source = null;
+    }
+}
+
+/**
+ * Indicador do painel: ícone com o número de sessões e um menu com cada
+ * sessão do Claude Code, o estado dela e os pedidos de permissão abertos.
+ */
+const SessionsIndicator = GObject.registerClass(
+class SessionsIndicator extends PanelMenu.Button {
+    _init(store, resolve) {
+        super._init(0.5, 'Claude Sessions Bar');
+        this._store = store;
+        this._resolve = resolve;
+
+        const box = new St.BoxLayout({ style_class: 'panel-status-indicators-box csb-panel-box' });
+        this._icon = extensionIcon('sessions-symbolic.svg', 16, 'system-status-icon');
+        this._count = new St.Label({ text: '', y_align: Clutter.ActorAlign.CENTER, style_class: 'csb-panel-count' });
+        box.add_child(this._icon);
+        box.add_child(this._count);
+        this.add_child(box);
+
+        this.menu.box.add_style_class_name('csb-menu');
+        this._menuDirty = true;
+        this.menu.connect('open-state-changed', (_menu, open) => {
+            if (open && this._menuDirty)
+                this._rebuildMenu();
+        });
+        this.refresh();
+    }
+
+    /** Atualiza o painel; o menu só é redesenhado se estiver aberto ou quando abrir. */
+    refresh() {
+        const sessions = this._store.list();
+        const waiting = this._store.waitingCount;
+        this._count.text = waiting > 0 ? `${waiting}` : sessions.length > 0 ? `${sessions.length}` : '';
+        if (waiting > 0)
+            this.add_style_class_name('csb-attention');
+        else
+            this.remove_style_class_name('csb-attention');
+        if (this.menu.isOpen)
+            this._rebuildMenu();
+        else
+            this._menuDirty = true;
+    }
+
+    _rebuildMenu() {
+        this._menuDirty = false;
+        this.menu.removeAll();
+        const sessions = this._store.list();
+        if (sessions.length === 0) {
+            const empty = new PopupMenu.PopupMenuItem('Nenhuma sessão do Claude Code aberta', { reactive: false });
+            empty.label.add_style_class_name('csb-muted');
+            this.menu.addMenuItem(empty);
+            return;
+        }
+        const now = Date.now();
+        sessions.forEach((session, index) => {
+            if (index > 0)
+                this.menu.addMenuItem(new PopupMenu.PopupSeparatorMenuItem());
+            this.menu.addMenuItem(this._sessionItem(session, now));
+            for (const request of session.pending)
+                this.menu.addMenuItem(this._requestItem(request));
+        });
+    }
+
+    /** Linha da sessão: estado, projeto, tempo e o último pedido ou aviso. */
+    _sessionItem(session, now) {
+        const item = new PopupMenu.PopupBaseMenuItem({ reactive: true, can_focus: false, style_class: 'csb-session' });
+        const column = new St.BoxLayout({ vertical: true, x_expand: true, style_class: 'csb-session-column' });
+        const top = new St.BoxLayout({ style_class: 'csb-session-top' });
+        const state = STATE_LABEL[session.state];
+        top.add_child(new St.Widget({ style_class: `csb-dot ${state.style}`, y_align: Clutter.ActorAlign.CENTER }));
+        const title = makeLabel(session.project, 'csb-project');
+        title.x_expand = true;
+        top.add_child(title);
+        top.add_child(makeLabel(`${state.text} · ${elapsedText(session.updated, now)}`, 'csb-muted'));
+        column.add_child(top);
+
+        const detail = session.notice || session.summary;
+        if (detail)
+            column.add_child(makeLabel(detail, 'csb-detail'));
+        item.add_child(column);
+
+        item.connect('activate', () => {
+            St.Clipboard.get_default().set_text(St.ClipboardType.CLIPBOARD, session.cwd);
+            Main.notify('Claude Sessions Bar', `Pasta copiada: ${session.cwd}`);
+        });
+        return item;
+    }
+
+    /** Pedido de permissão aberto: o que a ferramenta quer fazer e os botões. */
+    _requestItem(request) {
+        const item = new PopupMenu.PopupBaseMenuItem({ reactive: false, can_focus: false, style_class: 'csb-request' });
+        const column = new St.BoxLayout({ vertical: true, x_expand: true, style_class: 'csb-request-column' });
+        column.add_child(makeLabel(`${request.tool} pede permissão`, 'csb-request-title'));
+        if (request.detail) {
+            const detail = new St.Label({ text: request.detail, style_class: 'csb-command' });
+            detail.clutter_text.line_wrap = true;
+            column.add_child(detail);
+        }
+        const buttons = new St.BoxLayout({ style_class: 'csb-buttons' });
+        const add = (label, decision, style) => {
+            const button = new St.Button({ label, style_class: `button csb-button ${style}`, can_focus: true });
+            button.connect('clicked', () => {
+                this.menu.close();
+                this._resolve(request.id, decision);
+            });
+            buttons.add_child(button);
+        };
+        add('Permitir', 'allow', 'csb-allow');
+        if (request.canAlways)
+            add('Sempre', 'always', '');
+        add('Negar', 'deny', 'csb-deny');
+        add('No terminal', 'terminal', '');
+        column.add_child(buttons);
+        item.add_child(column);
+        return item;
+    }
+});
+
+/** Liga o estado, o servidor, o indicador e as notificações; `disable` desfaz tudo. */
+class Extension {
+    enable() {
+        this._store = new SessionStore();
+        this._notifier = new Notifier();
+        const resolve = (id, decision) => this._store.resolve(id, decision);
+        this._indicator = new SessionsIndicator(this._store, resolve);
+        Main.panel.addToStatusArea('claude-sessions-bar', this._indicator);
+
+        this._store.onChange = () => this._indicator.refresh();
+        this._store.onEvent = event => this._onEvent(event, resolve);
+
+        this._server = new HookServer({
+            onMessage: msg => this._store?.apply(msg),
+            onRequest: (msg, respond) => this._store.addRequest(msg, respond),
+            onGone: id => this._store?.drop(id),
+        });
+        try {
+            this._server.start();
+        } catch (e) {
+            logError(e, `${LOG_PREFIX} não foi possível abrir o socket`);
+            Main.notify('Claude Sessions Bar', `Não abri o socket: ${e.message}`);
+            this._server = null;
+        }
+
+        this._timer = GLib.timeout_add_seconds(GLib.PRIORITY_LOW, REFRESH_SECONDS, () => {
+            if (this._store.prune() === 0)
+                this._indicator.refresh();
+            return GLib.SOURCE_CONTINUE;
+        });
+    }
+
+    /** Pedido novo notifica com botões; fim de trabalho e pedido de atenção avisam sem botões. */
+    _onEvent(event, resolve) {
+        try {
+            if (event.type === 'request')
+                this._notifier.request(event.session, event.request, resolve);
+            else if (event.type === 'resolved')
+                this._notifier.resolved(event.request);
+            else if (event.type === 'finished')
+                this._notifier.info(`${event.session.project}: o Claude terminou`, event.session.summary || '');
+            else if (event.type === 'attention')
+                this._notifier.info(`${event.session.project}: o Claude espera você`, event.session.notice || '');
+        } catch (e) {
+            logError(e, `${LOG_PREFIX} notificação`);
+        }
+    }
+
+    /** Devolve os pedidos abertos ao terminal antes de fechar o socket, e só então desmonta o resto. */
+    disable() {
+        if (this._timer) {
+            GLib.Source.remove(this._timer);
+            this._timer = 0;
+        }
+        if (this._store) {
+            this._store.onEvent = () => {};
+            this._store.onChange = () => {};
+            this._store.clear();
+            this._store = null;
+        }
+        if (this._server) {
+            this._server.stop();
+            this._server = null;
+        }
+        if (this._notifier) {
+            this._notifier.destroy();
+            this._notifier = null;
+        }
+        if (this._indicator) {
+            this._indicator.destroy();
+            this._indicator = null;
+        }
+    }
+}
+
+let extension = null;
+
+function init() {
+    extension = new Extension();
+}
+
+function enable() {
+    extension.enable();
+}
+
+function disable() {
+    extension.disable();
+}
