@@ -1,0 +1,7 @@
+{
+  "uuid": "claude-sessions-bar@tiago.clemente",
+  "name": "Claude Sessions Bar",
+  "description": "Mostra na barra do GNOME as sessões do Claude Code abertas e deixa permitir ou negar os pedidos de permissão sem ir ao terminal.",
+  "shell-version": ["42", "43", "44"],
+  "version": 1
+}
