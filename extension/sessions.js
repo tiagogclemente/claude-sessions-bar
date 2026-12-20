@@ -1,14 +1,20 @@
 /* exported SessionStore, STATE, pidAlive, projectName, elapsedText */
 const { GLib } = imports.gi;
 
-/** Estados de uma sessão, na ordem em que aparecem no menu. */
+/**
+ * Estados de uma sessão, na ordem em que aparecem no menu.
+ *
+ * Seguem os grupos do Painel de Agentes do Orca: DONE é o turno que terminou e
+ * a pessoa ainda não viu; vira IDLE quando ela fecha o menu depois de vê-lo.
+ */
 var STATE = {
     WAITING: 'waiting',
     WORKING: 'working',
+    DONE: 'done',
     IDLE: 'idle',
 };
 
-const STATE_ORDER = { waiting: 0, working: 1, idle: 2 };
+const STATE_ORDER = { waiting: 0, working: 1, done: 2, idle: 3 };
 
 /** Sessão sem notícia há mais tempo que isto sai do painel, mesmo sem pid conhecido. */
 const STALE_MS = 12 * 60 * 60 * 1000;
@@ -59,7 +65,7 @@ var SessionStore = class SessionStore {
         this.onEvent = () => {};
     }
 
-    /** Sessões em ordem: esperando a pessoa, trabalhando e paradas; as mais recentes antes. */
+    /** Sessões em ordem: esperando a pessoa, trabalhando, concluídas e paradas; as mais recentes antes. */
     list() {
         return [...this._sessions.values()].sort((a, b) =>
             STATE_ORDER[a.state] - STATE_ORDER[b.state] || b.updated - a.updated);
@@ -68,6 +74,32 @@ var SessionStore = class SessionStore {
     /** Quantas sessões esperam a pessoa agora. */
     get waitingCount() {
         return this.list().filter(s => s.state === STATE.WAITING).length;
+    }
+
+    /** Quantas sessões há em cada estado, para os números da barra. */
+    counts() {
+        const counts = { waiting: 0, working: 0, done: 0, idle: 0 };
+        for (const session of this._sessions.values())
+            counts[session.state]++;
+        return counts;
+    }
+
+    /**
+     * A pessoa viu o menu: as sessões concluídas passam a paradas.
+     *
+     * @returns {number} quantas sessões mudaram
+     */
+    markSeen() {
+        let changed = 0;
+        for (const session of this._sessions.values()) {
+            if (session.state === STATE.DONE) {
+                session.state = STATE.IDLE;
+                changed++;
+            }
+        }
+        if (changed > 0)
+            this.onChange();
+        return changed;
     }
 
     /** Sessão do id, criada na primeira notícia dela. */
@@ -136,7 +168,7 @@ var SessionStore = class SessionStore {
             break;
         case 'Notification':
             if (msg.kind === 'idle_prompt') {
-                this._settle(session, STATE.IDLE);
+                this._settle(session, before === STATE.DONE ? STATE.DONE : STATE.IDLE);
             } else {
                 session.notice = msg.text || '';
                 session.state = STATE.WAITING;
@@ -144,13 +176,13 @@ var SessionStore = class SessionStore {
             break;
         case 'Stop':
             session.notice = '';
-            this._settle(session, STATE.IDLE);
+            this._settle(session, STATE.DONE);
             break;
         default:
             return;
         }
         this.onChange();
-        if (before === STATE.WORKING && session.state === STATE.IDLE)
+        if (before === STATE.WORKING && session.state === STATE.DONE)
             this.onEvent({ type: 'finished', session });
         else if (before !== STATE.WAITING && session.state === STATE.WAITING && session.pending.length === 0)
             this.onEvent({ type: 'attention', session });

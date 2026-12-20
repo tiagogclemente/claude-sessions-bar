@@ -19,8 +19,15 @@ const REFRESH_SECONDS = 15;
 const STATE_LABEL = {
     [STATE.WAITING]: { text: 'esperando você', style: 'csb-dot-waiting' },
     [STATE.WORKING]: { text: 'trabalhando', style: 'csb-dot-working' },
+    [STATE.DONE]: { text: 'concluída', style: 'csb-dot-done' },
     [STATE.IDLE]: { text: 'parada', style: 'csb-dot-idle' },
 };
+
+/**
+ * Grupos de números da barra, na ordem do Painel de Agentes do Orca. O grupo
+ * que espera a pessoa usa um ícone de alerta; os outros, uma bolinha.
+ */
+const PANEL_GROUPS = [STATE.WAITING, STATE.WORKING, STATE.DONE, STATE.IDLE];
 
 /** Ícone simbólico da pasta `icons/` da extensão. */
 function extensionIcon(fileName, size, styleClass) {
@@ -127,15 +134,26 @@ class SessionsIndicator extends PanelMenu.Button {
 
         const box = new St.BoxLayout({ style_class: 'panel-status-indicators-box csb-panel-box' });
         this._icon = extensionIcon('sessions-symbolic.svg', 16, 'system-status-icon');
-        this._count = new St.Label({ text: '', y_align: Clutter.ActorAlign.CENTER, style_class: 'csb-panel-count' });
         box.add_child(this._icon);
-        box.add_child(this._count);
+        this._groups = {};
+        for (const state of PANEL_GROUPS) {
+            const group = new St.BoxLayout({ style_class: `csb-panel-group csb-panel-${state}`, visible: false });
+            group.add_child(state === STATE.WAITING
+                ? new St.Icon({ icon_name: 'dialog-warning-symbolic', icon_size: 12, style_class: 'csb-panel-alert', y_align: Clutter.ActorAlign.CENTER })
+                : new St.Widget({ style_class: `csb-panel-dot ${STATE_LABEL[state].style}`, y_align: Clutter.ActorAlign.CENTER }));
+            const count = new St.Label({ text: '', y_align: Clutter.ActorAlign.CENTER, style_class: 'csb-panel-count' });
+            group.add_child(count);
+            box.add_child(group);
+            this._groups[state] = { group, count };
+        }
         this.add_child(box);
 
         this.menu.box.add_style_class_name('csb-menu');
         this.menu.connect('open-state-changed', (_menu, open) => {
             if (open && this._menuDirty)
                 this._rebuildMenu();
+            else if (!open)
+                this._store.markSeen();
         });
         this.refresh();
         this._rebuildMenu();
@@ -150,10 +168,13 @@ class SessionsIndicator extends PanelMenu.Button {
      * sempre deixa ao menos um item.
      */
     refresh() {
-        const sessions = this._store.list();
-        const waiting = this._store.waitingCount;
-        this._count.text = waiting > 0 ? `${waiting}` : sessions.length > 0 ? `${sessions.length}` : '';
-        if (waiting > 0)
+        const counts = this._store.counts();
+        for (const state of PANEL_GROUPS) {
+            const { group, count } = this._groups[state];
+            count.text = `${counts[state]}`;
+            group.visible = counts[state] > 0;
+        }
+        if (counts[STATE.WAITING] > 0)
             this.add_style_class_name('csb-attention');
         else
             this.remove_style_class_name('csb-attention');

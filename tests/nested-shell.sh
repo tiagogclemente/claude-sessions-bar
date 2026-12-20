@@ -25,6 +25,9 @@ cat >> "$EXT/extension.js" <<EOF
 
 /** Trecho só do teste: abre o menu no primeiro pedido, captura a tela e clica em Permitir. */
 const _testEnable = enable;
+/** Grupos visíveis na barra, como "waiting:1,done:1". */
+const _testPanel = () => Object.entries(extension._indicator._groups)
+    .filter(([, g]) => g.group.visible).map(([state, g]) => state + ':' + g.count.text).join(',');
 enable = function () {
     _testEnable();
     let done = false;
@@ -42,6 +45,7 @@ enable = function () {
                 ' | pedido na lista: ' + (extension._notifier._byRequest.size > 0 ? 'sim' : 'não'));
             for (const n of extension._notifier._byRequest.values())
                 log('[csb-test] urgencia-do-pedido=' + n.urgency);
+            log('[csb-test] barra-com-pedido=' + _testPanel());
             const menu = extension._indicator.menu;
             menu.toggle();
             log('[csb-test] menu-abre-no-clique=' + (menu.isOpen ? 'sim' : 'nao'));
@@ -68,6 +72,7 @@ enable = function () {
                 log('[csb-test] botão Permitir ' + (button ? 'achado' : 'NÃO achado'));
                 if (button)
                     button.emit('clicked', 1);
+                log('[csb-test] barra-depois-do-menu=' + _testPanel());
             });
             return GLib.SOURCE_REMOVE;
         });
@@ -123,6 +128,14 @@ if grep -q "menu-abre-no-clique=sim" "$OUT/shell.log"; then
 else
   echo "FALHOU o clique no ícone não abre o menu"
 fi
+# Barra no pedido: projeto-alfa espera você e projeto-beta concluiu. Depois do
+# clique, o menu fecha: alfa volta a trabalhar e beta, já vista, fica parada.
+grep -q "barra-com-pedido=waiting:1,done:1$" "$OUT/shell.log" \
+  && echo "ok   barra mostra 1 esperando e 1 concluída" \
+  || echo "FALHOU barra no pedido: $(grep -o 'barra-com-pedido=.*' "$OUT/shell.log")"
+grep -q "barra-depois-do-menu=working:1,idle:1$" "$OUT/shell.log" \
+  && echo "ok   depois de ver o menu: 1 trabalhando e 1 parada" \
+  || echo "FALHOU barra depois do menu: $(grep -o 'barra-depois-do-menu=.*' "$OUT/shell.log")"
 # Urgência do MessageTray: 1 = normal, 3 = crítica (a crítica fura o "Não perturbe").
 expected=3
 [ "${CSB_TEST_DND:-0}" = 1 ] && expected=1
