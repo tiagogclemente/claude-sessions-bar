@@ -133,15 +133,22 @@ class SessionsIndicator extends PanelMenu.Button {
         this.add_child(box);
 
         this.menu.box.add_style_class_name('csb-menu');
-        this._menuDirty = true;
         this.menu.connect('open-state-changed', (_menu, open) => {
             if (open && this._menuDirty)
                 this._rebuildMenu();
         });
         this.refresh();
+        this._rebuildMenu();
     }
 
-    /** Atualiza o painel; o menu só é redesenhado se estiver aberto ou quando abrir. */
+    /**
+     * Atualiza o painel; o menu só é redesenhado se estiver aberto ou quando abrir.
+     *
+     * invariant: o menu nunca fica vazio. O `PopupMenu.open()` do GNOME Shell
+     * não abre menu sem itens, e aí o `open-state-changed` que o redesenha nunca
+     * dispara. Por isso o construtor já monta o menu uma vez, e `_rebuildMenu`
+     * sempre deixa ao menos um item.
+     */
     refresh() {
         const sessions = this._store.list();
         const waiting = this._store.waitingCount;

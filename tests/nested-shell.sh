@@ -3,7 +3,7 @@
 # runtime e barramento D-Bus próprios; a sessão da pessoa não é tocada).
 #
 # Numa cópia temporária da extensão, acrescenta um trecho de teste que, ao ver
-# um pedido de permissão, abre o menu, tira uma captura e clica em "Permitir".
+# um pedido de permissão, abre o menu como o clique no ícone, tira uma captura e clica em "Permitir".
 # O hook de verdade manda os eventos pelo socket e confere a resposta.
 #
 # Uso: [CSB_TEST_DND=1] tests/nested-shell.sh [pasta-de-saída]
@@ -43,14 +43,8 @@ enable = function () {
             for (const n of extension._notifier._byRequest.values())
                 log('[csb-test] urgencia-do-pedido=' + n.urgency);
             const menu = extension._indicator.menu;
-            menu.open(false);
-            log('[csb-test] menu aberto pelo open(): ' + menu.isOpen);
-            if (!menu.isOpen) {
-                extension._indicator._rebuildMenu();
-                menu._boxPointer.setPosition(menu.sourceActor, menu._arrowAlignment);
-                menu._boxPointer.open(imports.ui.boxpointer.PopupAnimation.NONE);
-                log('[csb-test] caixa do menu mostrada sem captura de entrada (headless)');
-            }
+            menu.toggle();
+            log('[csb-test] menu-abre-no-clique=' + (menu.isOpen ? 'sim' : 'nao'));
             return GLib.SOURCE_REMOVE;
         });
         GLib.timeout_add(GLib.PRIORITY_DEFAULT, 3000, () => {
@@ -70,8 +64,6 @@ enable = function () {
                     }
                     return null;
                 };
-                if (!extension._indicator.menu.isOpen)
-                    extension._indicator._rebuildMenu();
                 const button = find(extension._indicator.menu.box);
                 log('[csb-test] botão Permitir ' + (button ? 'achado' : 'NÃO achado'));
                 if (button)
@@ -125,6 +117,12 @@ else
   echo "ok   nenhum erro da extensão no log do shell"
 fi
 grep "csb-test" "$OUT/shell.log" | sed 's/^/     /'
+# O clique no ícone chama menu.toggle(); o GNOME não abre menu vazio.
+if grep -q "menu-abre-no-clique=sim" "$OUT/shell.log"; then
+  echo "ok   o clique no ícone abre o menu"
+else
+  echo "FALHOU o clique no ícone não abre o menu"
+fi
 # Urgência do MessageTray: 1 = normal, 3 = crítica (a crítica fura o "Não perturbe").
 expected=3
 [ "${CSB_TEST_DND:-0}" = 1 ] && expected=1
