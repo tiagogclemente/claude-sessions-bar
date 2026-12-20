@@ -1,0 +1,59 @@
+# Code review automatizado com Claude, como o code-review:claude do PLAN.
+#
+# Roda em PR para staging ou main que não esteja em rascunho. É sinal para
+# quem abre o PR, não trava do merge (continue-on-error). Precisa do segredo
+# ANTHROPIC_API_KEY no repositório; sem ele, ou em PR vindo de fork (que não
+# recebe segredo), o job avisa e termina sem revisar.
+
+name: Code review (Claude)
+
+on:
+  pull_request:
+    types: [opened, synchronize, ready_for_review, reopened]
+    branches: [staging, main]
+
+concurrency:
+  group: claude-review-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  code-review-claude:
+    name: code-review-claude
+    if: github.event.pull_request.draft == false
+    runs-on: ubuntu-latest
+    continue-on-error: true
+    permissions:
+      contents: read
+      pull-requests: write
+      id-token: write
+    env:
+      TEM_CHAVE: ${{ secrets.ANTHROPIC_API_KEY != '' }}
+    steps:
+      - name: Sem chave, sem review
+        if: env.TEM_CHAVE != 'true'
+        run: echo "::notice::ANTHROPIC_API_KEY não está definida neste repositório (ou o PR vem de fork); review pulado."
+      - uses: actions/checkout@v6
+        if: env.TEM_CHAVE == 'true'
+        with:
+          fetch-depth: 1
+      - name: Review
+        if: env.TEM_CHAVE == 'true'
+        uses: anthropics/claude-code-action@v1
+        with:
+          anthropic_api_key: ${{ secrets.ANTHROPIC_API_KEY }}
+          prompt: |
+            REPO: ${{ github.repository }}
+            PR NUMBER: ${{ github.event.pull_request.number }}
+
+            Revise este PR de uma extensão do GNOME Shell (GJS, imports legados,
+            GNOME 42 a 44) com um hook do Claude Code em Python.
+
+            Procure só defeitos reais: erro de lógica, vazamento de recurso no
+            gnome-shell (sinal, timeout ou conexão que não é desfeito no disable),
+            bloqueio do laço principal, caminho em que o hook trava ou derruba o
+            Claude Code, e falha de segurança no socket. Não comente estilo.
+
+            Responda em português do Brasil. Use comentário na linha para cada
+            defeito e um comentário geral curto no fim.
+          claude_args: |
+            --allowedTools "mcp__github_inline_comment__create_inline_comment,Bash(gh pr comment:*),Bash(gh pr diff:*),Bash(gh pr view:*)"

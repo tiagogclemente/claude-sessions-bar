@@ -20,7 +20,7 @@ trap 'rm -rf "$WORK"' EXIT
 mkdir -p "$WORK/data/gnome-shell/extensions" "$WORK/config" "$WORK/runtime"
 chmod 700 "$WORK/runtime"
 EXT="$WORK/data/gnome-shell/extensions/$UUID"
-cp -r "$ROOT/extension" "$EXT"
+cp -R "$ROOT/extension" "$EXT"
 cat >> "$EXT/extension.js" <<EOF
 
 /** Trecho só do teste: abre o menu no primeiro pedido, captura a tela e clica em Permitir. */
@@ -40,6 +40,8 @@ enable = function () {
             const tray = imports.ui.main.messageTray;
             log('[csb-test] aviso na tela: ' + (tray._notification ? tray._notification.title : 'nenhum') +
                 ' | pedido na lista: ' + (extension._notifier._byRequest.size > 0 ? 'sim' : 'não'));
+            for (const n of extension._notifier._byRequest.values())
+                log('[csb-test] urgencia-do-pedido=' + n.urgency);
             const menu = extension._indicator.menu;
             menu.open(false);
             log('[csb-test] menu aberto pelo open(): ' + menu.isOpen);
@@ -123,6 +125,14 @@ else
   echo "ok   nenhum erro da extensão no log do shell"
 fi
 grep "csb-test" "$OUT/shell.log" | sed 's/^/     /'
+# Urgência do MessageTray: 1 = normal, 3 = crítica (a crítica fura o "Não perturbe").
+expected=3
+[ "${CSB_TEST_DND:-0}" = 1 ] && expected=1
+if grep -q "urgencia-do-pedido=$expected" "$OUT/shell.log"; then
+  echo "ok   urgência do pedido = $expected com \"Não perturbe\" ${CSB_TEST_DND:-0}"
+else
+  echo "FALHOU urgência do pedido diferente de $expected com \"Não perturbe\" ${CSB_TEST_DND:-0}"
+fi
 EOF
 
 env -i HOME="$HOME" PATH="$PATH" LANG="${LANG:-C.UTF-8}" \

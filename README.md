@@ -49,6 +49,29 @@ gjs -m tests/server.test.js                            # protocolo pelo socket r
 tests/nested-shell.sh                                  # extensão num gnome-shell headless isolado
 ```
 
+## Fluxo de ramos e CI
+
+O trabalho segue a esteira `feature/*` → `staging` → `main`:
+
+1. Abra o PR do ramo de trabalho para `staging`.
+2. Quando `staging` estiver pronta, abra o PR de `staging` para `main`.
+
+A `main` só aceita PR vindo de `staging`, e o job `fluxo-de-branch` reprova qualquer outra origem.
+
+O workflow `CI` roda em todo PR e em cada push para `staging` e `main`:
+
+| Job | O que confere |
+|---|---|
+| `fluxo-de-branch` | Se o PR para `main` vem de `staging`. |
+| `lint` | shellcheck, compilação do Python e do JavaScript, e `metadata.json`. |
+| `testes-python` | Hook e instalador no Python 3.11, 3.12 e 3.13. |
+| `protocolo-gjs` | Conversa do hook com a extensão pelo socket, no gjs do Debian 12. |
+| `gnome-shell` | Extensão num gnome-shell 43 headless, com o "Não perturbe" desligado e ligado. |
+| `segredos` | gitleaks no código e no histórico. Antes, um autoteste confere se a varredura pega um segredo plantado. |
+| `empacotar` | Zip da extensão. Na `main`, o zip fica guardado como artefato. |
+
+O workflow `Code review (Claude)` revisa PRs para `staging` e `main` que não estão em rascunho. O resultado é só um sinal e não bloqueia o merge. Ele precisa do segredo `ANTHROPIC_API_KEY` no repositório. Sem esse segredo, o job avisa e termina sem revisar.
+
 ## Licença
 
 MIT
