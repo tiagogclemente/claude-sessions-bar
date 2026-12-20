@@ -196,16 +196,19 @@ var HookServer = class HookServer {
     /**
      * Escreve uma linha JSON e fecha a conexão.
      *
-     * Se o hook foi embora entre a pergunta e a resposta, a escrita falha, o
-     * erro vai para o log e a conexão só é fechada; quem respondeu não recebe
-     * exceção.
+     * Se o hook foi embora entre a pergunta e a resposta, a escrita falha e a
+     * conexão só é fechada; quem respondeu não recebe exceção. Hook que foi
+     * embora (pipe quebrado) é esperado: ele desiste depois de esperar pouco, o
+     * que acontece com o GNOME Shell ocupado, por exemplo ao iniciar. Só outro
+     * erro vai para o log.
      */
     _reply(connection, body) {
         try {
             const bytes = new GLib.Bytes(new TextEncoder().encode(`${JSON.stringify(body)}\n`));
             connection.get_output_stream().write_bytes(bytes, null);
         } catch (e) {
-            logError(e, '[Claude Sessions Bar] resposta ao hook');
+            if (!e.matches(Gio.IOErrorEnum, Gio.IOErrorEnum.BROKEN_PIPE))
+                logError(e, '[Claude Sessions Bar] resposta ao hook');
         }
         this._close(connection);
     }

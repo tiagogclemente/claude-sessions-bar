@@ -6,8 +6,13 @@ Projeto independente. Não tem ligação com a Anthropic.
 
 ## O que faz
 
-- Mostra na barra um ícone com o número de sessões. O ícone fica laranja quando alguma sessão espera você.
-- Mostra no menu cada sessão, com o estado (esperando você, trabalhando ou parada), o projeto e o último pedido.
+- Mostra na barra quantas sessões há em cada estado, como o Painel de Agentes do Orca:
+  - alerta laranja: esperando você;
+  - bolinha amarela: trabalhando;
+  - bolinha verde: concluída, e você ainda não viu;
+  - bolinha cinza: parada.
+- Só aparece o estado que tem sessão. Uma sessão concluída passa a parada quando você fecha o menu.
+- Mostra no menu cada sessão, com o estado, o projeto e o último pedido.
 - Mostra cada pedido de permissão com o comando e os botões **Permitir**, **Sempre**, **Negar** e **No terminal**.
 - Avisa quando o Claude termina ou pede permissão. Respeita o "Não perturbe" do GNOME.
 - Se a extensão estiver desligada ou ninguém responder em 5 minutos, o Claude Code pergunta no terminal, como sempre.

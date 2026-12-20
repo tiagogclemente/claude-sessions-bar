@@ -1,9 +1,15 @@
-/* Número ao lado do ícone do painel: total de sessões, ou quantas esperam você. */
-.csb-panel-box { spacing: 4px; }
+/*
+ * Números ao lado do ícone, como no Painel de Agentes do Orca: esperando você
+ * (alerta), trabalhando, concluídas e paradas. Só aparece o grupo que tem sessão.
+ */
+.csb-panel-box { spacing: 8px; }
+.csb-panel-group { spacing: 4px; }
 .csb-panel-count { font-size: 12px; font-weight: bold; }
+.csb-panel-dot { width: 7px; height: 7px; border-radius: 4px; }
+.csb-panel-alert { color: #f6a35b; }
+.csb-panel-waiting .csb-panel-count { color: #f6a35b; }
 
-/* Painel em destaque quando alguma sessão espera você. */
-.csb-attention .csb-panel-count,
+/* Ícone em destaque quando alguma sessão espera você. */
 .csb-attention .system-status-icon { color: #f6a35b; }
 
 .csb-menu { min-width: 380px; max-width: 520px; }
@@ -15,10 +21,11 @@
 .csb-muted { color: rgba(255, 255, 255, 0.6); font-size: 12px; }
 .csb-detail { color: rgba(255, 255, 255, 0.8); font-size: 12px; padding-left: 16px; }
 
-/* Bolinha de estado: laranja espera você, azul trabalha, cinza parada. */
+/* Bolinha de estado: laranja espera você, amarela trabalha, verde concluída, cinza parada. */
 .csb-dot { width: 8px; height: 8px; border-radius: 4px; }
 .csb-dot-waiting { background-color: #f6a35b; }
-.csb-dot-working { background-color: #62a0ea; }
+.csb-dot-working { background-color: #eab308; }
+.csb-dot-done { background-color: #10b981; }
 .csb-dot-idle { background-color: rgba(255, 255, 255, 0.35); }
 
 .csb-request { padding-left: 28px; }
