@@ -23,7 +23,7 @@ fi
 echo "[1/3] Extensão em $EXT_DIR"
 rm -rf "$EXT_DIR"
 mkdir -p "$EXT_DIR"
-cp -r "$ROOT/extension/." "$EXT_DIR/"
+cp -R "$ROOT/extension/." "$EXT_DIR/"
 
 echo "[2/3] Hook em $HOOK"
 mkdir -p "$HOOK_DIR"

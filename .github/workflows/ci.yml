@@ -1,0 +1,198 @@
+# Pipeline da Claude Sessions Bar.
+#
+# Segue o padrão do PLAN do Workflow Agêntico FC (esteira de ramos, gate de
+# fluxo, verificação, varredura de segredo com autoteste, code review como
+# sinal e build de verificação), traduzido para GitHub Actions.
+#
+# ESTEIRA DE RAMOS: feature/* -> staging -> main.
+#   - staging acumula e tem pipeline própria;
+#   - main é a versão publicada e só recebe PR vindo de staging (job fluxo-de-branch);
+#   - PRs rodam a mesma verificação, mais o build do pacote sem publicar.
+#
+# Nenhum job lê segredo. O code review, que precisa de chave, fica em
+# claude-review.yml.
+
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main, staging]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  # O QUE REPROVA, e só isto: PR para main cuja origem não seja o staging deste
+  # repositório. A direção inversa (main -> staging, sincronia de volta) é legítima.
+  # LIMITE: não verifica de onde o ramo de feature nasceu; só o destino de cada merge.
+  fluxo-de-branch:
+    name: fluxo-de-branch
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    steps:
+      - name: PR para main só a partir de staging
+        env:
+          ALVO: ${{ github.base_ref }}
+          ORIGEM: ${{ github.head_ref }}
+          REPO_ORIGEM: ${{ github.event.pull_request.head.repo.full_name }}
+          REPO: ${{ github.repository }}
+        run: |
+          echo "PR: $REPO_ORIGEM:$ORIGEM -> $ALVO"
+          if [ "$ALVO" = "main" ] && { [ "$ORIGEM" != "staging" ] || [ "$REPO_ORIGEM" != "$REPO" ]; }; then
+            echo "::error::PR para main só é aceito a partir de staging deste repositório (origem: $REPO_ORIGEM:$ORIGEM)."
+            echo "A esteira é: feature/* -> staging -> main. Conserto: mescle em staging e abra staging -> main."
+            exit 1
+          fi
+          echo "OK: $ORIGEM -> $ALVO respeita a esteira."
+
+  # Sintaxe dos scripts de shell, Python e JavaScript, e o metadata da extensão.
+  lint:
+    name: lint
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+      - name: shellcheck
+        run: shellcheck install.sh uninstall.sh tests/nested-shell.sh
+      - name: Python compila
+        run: python3 -m py_compile hook/csb-hook.py scripts/claude_hooks.py tests/test_python.py
+      - name: JavaScript da extensão compila
+        run: for f in extension/*.js; do node --check "$f"; done
+      - name: metadata.json
+        run: |
+          python3 - <<'PY'
+          import json
+          meta = json.load(open("extension/metadata.json"))
+          for key in ("uuid", "name", "description", "shell-version"):
+              assert meta.get(key), f"metadata.json sem {key}"
+          assert all(v in ("42", "43", "44") for v in meta["shell-version"]), \
+              "a extensão usa imports legados; GNOME 45+ exige módulos ES"
+          print("metadata OK:", meta["uuid"], meta["shell-version"])
+          PY
+
+  # Hook e instalador, nas versões de Python que as distribuições usam.
+  testes-python:
+    name: testes-python (${{ matrix.python }})
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        python: ["3.11", "3.12", "3.13"]
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-python@v6
+        with:
+          python-version: ${{ matrix.python }}
+      - run: python3 -m unittest discover -s tests -p 'test_*.py' -v
+
+  # O hook de verdade conversa com o servidor e o estado da extensão pelo socket
+  # real, no gjs do Debian 12 (o mesmo do GNOME 43).
+  protocolo-gjs:
+    name: protocolo-gjs
+    runs-on: ubuntu-latest
+    container: debian:bookworm
+    steps:
+      - uses: actions/checkout@v6
+      - name: Dependências
+        run: apt-get update -qq && apt-get install -y -qq --no-install-recommends gjs python3 > /dev/null
+      - run: gjs -m tests/server.test.js
+
+  # A extensão carrega num gnome-shell 43 headless isolado, recebe eventos do
+  # hook, mostra o pedido e devolve o clique em Permitir. Roda com o
+  # "Não perturbe" desligado e ligado.
+  gnome-shell:
+    name: gnome-shell (não perturbe ${{ matrix.dnd == '1' && 'ligado' || 'desligado' }})
+    runs-on: ubuntu-latest
+    container: debian:bookworm
+    strategy:
+      fail-fast: false
+      matrix:
+        dnd: ["0", "1"]
+    steps:
+      - uses: actions/checkout@v6
+      # O container não tem logind nem barramento de sistema. O pós-instalação do
+      # systemd cria /run/systemd/seats, e com ela o gnome-shell 43 tenta o logind
+      # e para; sem ela, usa o gerenciador de login simulado. O Xwayland precisa
+      # de /tmp/.X11-unix, e o shell, de um barramento de sistema.
+      - name: Dependências
+        run: |
+          apt-get update -qq
+          apt-get install -y -qq --no-install-recommends \
+            gnome-shell dbus dconf-cli libglib2.0-bin \
+            python3 libgl1-mesa-dri xwayland > /dev/null
+          rm -rf /run/systemd/seats
+          mkdir -p /tmp/.X11-unix /run/dbus
+          chmod 1777 /tmp/.X11-unix
+          dbus-daemon --system --fork
+      - name: Extensão no gnome-shell headless
+        env:
+          CSB_TEST_DND: ${{ matrix.dnd }}
+        run: |
+          tests/nested-shell.sh "$GITHUB_WORKSPACE/saida" | tee resultado.txt
+          ! grep -q FALHOU resultado.txt
+      - name: Captura e log
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: gnome-shell-dnd-${{ matrix.dnd }}
+          path: saida/
+          if-no-files-found: ignore
+
+  # Segredo em código ou histórico. O autoteste roda antes e prova que a
+  # varredura ainda pega um segredo plantado: varredura que não acusa nada pode
+  # estar limpa ou pode estar quebrada.
+  segredos:
+    name: segredos
+    runs-on: ubuntu-latest
+    env:
+      GITLEAKS_VERSION: "8.30.1"
+      GITLEAKS_SHA256: "551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb"
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+      - name: Instala gitleaks (versão e sha256 fixados)
+        run: |
+          arquivo="gitleaks_${GITLEAKS_VERSION}_linux_x64.tar.gz"
+          curl -fsSL -o "$RUNNER_TEMP/$arquivo" \
+            "https://github.com/gitleaks/gitleaks/releases/download/v${GITLEAKS_VERSION}/$arquivo"
+          echo "$GITLEAKS_SHA256  $RUNNER_TEMP/$arquivo" | sha256sum -c -
+          tar -xzf "$RUNNER_TEMP/$arquivo" -C "$RUNNER_TEMP" gitleaks
+          "$RUNNER_TEMP/gitleaks" version
+      - name: Autoteste (segredo plantado tem de ser pego)
+        run: |
+          caixa="$(mktemp -d)"
+          printf 'token = "ghp_%s"\n' "$(head -c 64 /dev/urandom | base64 | tr -dc 'A-Za-z0-9' | head -c 36)" > "$caixa/plantado.py"
+          if "$RUNNER_TEMP/gitleaks" dir "$caixa" --no-banner --redact --exit-code 1 > /dev/null 2>&1; then
+            echo "::error::a varredura não pegou o segredo plantado; ela está quebrada"
+            exit 1
+          fi
+          echo "OK: o segredo plantado foi pego."
+      - name: Varre o repositório e todo o histórico
+        run: '"$RUNNER_TEMP/gitleaks" git . --no-banner --redact --exit-code 1 -v'
+
+  # Build do pacote da extensão (o que se instala pelo gnome-extensions).
+  # Em PR verifica sem publicar; na main guarda o zip como artefato.
+  empacotar:
+    name: empacotar
+    needs: [lint, testes-python, protocolo-gjs, gnome-shell, segredos]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+      - name: Monta o zip
+        run: |
+          uuid="$(python3 -c 'import json; print(json.load(open("extension/metadata.json"))["uuid"])')"
+          mkdir -p dist
+          (cd extension && zip -qr "../dist/${uuid}.shell-extension.zip" .)
+          unzip -l "dist/${uuid}.shell-extension.zip"
+          test "$(unzip -Z1 "dist/${uuid}.shell-extension.zip" | grep -c -E '^(metadata.json|extension.js)$')" = 2
+      - name: Guarda o pacote (só na main)
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        uses: actions/upload-artifact@v7
+        with:
+          name: claude-sessions-bar-extensao
+          path: dist/
