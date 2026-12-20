@@ -131,7 +131,13 @@ async function main() {
     events.length = 0;
     await runHook({ ...base, hook_event_name: 'UserPromptSubmit', prompt: 'outra' });
     await runHook({ ...base, hook_event_name: 'Stop' });
-    check(store.list()[0].state === STATE.IDLE && events.includes('finished'), 'Stop: parada, com aviso de fim');
+    check(store.list()[0].state === STATE.DONE && events.includes('finished'), 'Stop: concluída, com aviso de fim');
+    check(store.counts().done === 1 && store.counts().idle === 0, 'contagem: uma concluída');
+    await runHook({ ...base, hook_event_name: 'Notification', notification_type: 'idle_prompt', message: 'Claude is waiting for your input' });
+    check(store.list()[0].state === STATE.DONE, 'aviso de espera ociosa não apaga a concluída');
+    check(store.markSeen() === 1 && store.list()[0].state === STATE.IDLE, 'pessoa viu o menu: concluída vira parada');
+    check(store.counts().idle === 1 && store.counts().done === 0, 'contagem: uma parada');
+    check(store.markSeen() === 0, 'ver de novo não muda nada');
 
     nextDecision = null;
     out = await runHook(bash, { timeout: 5 });
