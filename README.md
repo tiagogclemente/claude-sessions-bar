@@ -13,6 +13,7 @@ Projeto independente. Não tem ligação com a Anthropic.
   - bolinha cinza: parada.
 - Só aparece o estado que tem sessão. Uma sessão concluída passa a parada quando você fecha o menu.
 - Mostra no menu cada sessão, com o estado, o projeto e o último pedido.
+- No clique numa sessão aberta no Orca, pede ao Orca para mostrar o terminal dela (`orca-ide terminal switch`). Fora do Orca, ou se o terminal já fechou, copia a pasta da sessão e avisa.
 - Mostra cada pedido de permissão com o comando e os botões **Permitir**, **Sempre**, **Negar** e **No terminal**.
 - Avisa quando o Claude termina ou pede permissão. Respeita o "Não perturbe" do GNOME.
 - Se a extensão estiver desligada ou ninguém responder em 5 minutos, o Claude Code pergunta no terminal, como sempre.

@@ -38,6 +38,53 @@ function extensionIcon(fileName, size, styleClass) {
     });
 }
 
+/**
+ * O CLI do Orca. No Linux, `orca` no PATH é o leitor de tela do GNOME, por isso o nome é `orca-ide`;
+ * o PATH do gnome-shell nem sempre tem a pasta do shim, que o Orca cria em ~/.config/orca.
+ */
+function orcaCli() {
+    const shim = GLib.build_filenamev([GLib.get_user_config_dir(), 'orca', 'linux-orca-cli-shim', 'orca-ide']);
+    if (GLib.file_test(shim, GLib.FileTest.IS_EXECUTABLE))
+        return shim;
+    return GLib.find_program_in_path('orca-ide');
+}
+
+/**
+ * Pede ao Orca para mostrar o terminal da sessão (`orca-ide terminal switch`). Chama `onFail` com o
+ * motivo quando não há CLI ou o Orca recusa, por exemplo porque o terminal já fechou.
+ */
+function showInOrca(handle, onFail) {
+    const cli = orcaCli();
+    if (!cli) {
+        onFail('não achei o orca-ide');
+        return;
+    }
+    try {
+        const proc = Gio.Subprocess.new([cli, 'terminal', 'switch', '--terminal', handle],
+            Gio.SubprocessFlags.STDOUT_SILENCE | Gio.SubprocessFlags.STDERR_PIPE);
+        proc.communicate_utf8_async(null, null, (p, result) => {
+            try {
+                const [, , stderr] = p.communicate_utf8_finish(result);
+                if (p.get_successful())
+                    return;
+                const code = (stderr || '').trim().split('\n')[0];
+                onFail(code === 'terminal_handle_stale' ? 'o terminal da sessão já fechou' : code || 'o Orca recusou');
+            } catch (e) {
+                onFail(e.message);
+            }
+        });
+    } catch (e) {
+        onFail(e.message);
+    }
+}
+
+/** Copia a pasta da sessão e avisa; o caminho para sessão fora do Orca ou quando o Orca não a mostra. */
+function copyFolder(session, reason) {
+    St.Clipboard.get_default().set_text(St.ClipboardType.CLIPBOARD, session.cwd);
+    const prefix = reason ? `Não abri no Orca (${reason}). ` : '';
+    Main.notify('Claude Sessions Bar', `${prefix}Pasta copiada: ${session.cwd}`);
+}
+
 /** Rótulo de uma linha, cortado com reticências quando não cabe. */
 function makeLabel(text, styleClass) {
     const label = new St.Label({ text, style_class: styleClass, y_align: Clutter.ActorAlign.CENTER });
@@ -204,7 +251,7 @@ class SessionsIndicator extends PanelMenu.Button {
         });
     }
 
-    /** Linha da sessão: estado, projeto, tempo e o último pedido ou aviso. */
+    /** Linha da sessão: estado, projeto, tempo e o último pedido ou aviso. O clique mostra a sessão no Orca, ou copia a pasta. */
     _sessionItem(session, now) {
         const item = new PopupMenu.PopupBaseMenuItem({ reactive: true, can_focus: false, style_class: 'csb-session' });
         const column = new St.BoxLayout({ vertical: true, x_expand: true, style_class: 'csb-session-column' });
@@ -223,8 +270,10 @@ class SessionsIndicator extends PanelMenu.Button {
         item.add_child(column);
 
         item.connect('activate', () => {
-            St.Clipboard.get_default().set_text(St.ClipboardType.CLIPBOARD, session.cwd);
-            Main.notify('Claude Sessions Bar', `Pasta copiada: ${session.cwd}`);
+            if (session.orcaTerminal)
+                showInOrca(session.orcaTerminal, reason => copyFolder(session, reason));
+            else
+                copyFolder(session, '');
         });
         return item;
     }

@@ -24,6 +24,9 @@ function pidAlive(pid) {
     return GLib.file_test(`/proc/${pid}`, GLib.FileTest.EXISTS);
 }
 
+/** O handle de terminal do Orca que o hook manda: "term_" e um id. */
+var ORCA_HANDLE = /^term_[A-Za-z0-9-]{1,80}$/;
+
 /** Nome curto do projeto: a última pasta do caminho de trabalho da sessão. */
 function projectName(cwd) {
     if (!cwd)
@@ -111,6 +114,7 @@ var SessionStore = class SessionStore {
                 cwd: msg.cwd || '',
                 project: projectName(msg.cwd),
                 pid: null,
+                orcaTerminal: '',
                 state: STATE.IDLE,
                 summary: '',
                 notice: '',
@@ -125,6 +129,8 @@ var SessionStore = class SessionStore {
         }
         if (Number.isInteger(msg.pid) && msg.pid > 1)
             session.pid = msg.pid;
+        if (typeof msg.orca_terminal === 'string' && ORCA_HANDLE.test(msg.orca_terminal))
+            session.orcaTerminal = msg.orca_terminal;
         session.updated = this._now();
         return session;
     }

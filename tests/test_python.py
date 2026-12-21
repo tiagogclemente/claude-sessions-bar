@@ -66,6 +66,16 @@ class HookTest(unittest.TestCase):
         self.assertEqual(message["detail"], "make")
         self.assertEqual(message["pid"], 42)
 
+    def test_orca_terminal_goes_with_the_message(self):
+        event = {"hook_event_name": "Stop", "session_id": "s", "cwd": "/p"}
+        message = hook.build_message(event, None, {"ORCA_TERMINAL_HANDLE": "term_1deb51a6-a8c0-4705-a331-b908f58c8fd5"})
+        self.assertEqual(message["orca_terminal"], "term_1deb51a6-a8c0-4705-a331-b908f58c8fd5")
+
+    def test_no_orca_terminal_outside_orca_or_with_odd_value(self):
+        event = {"hook_event_name": "Stop", "session_id": "s", "cwd": "/p"}
+        for env in ({}, {"ORCA_TERMINAL_HANDLE": "term_x; echo oi"}, {"ORCA_TERMINAL_HANDLE": "abc"}):
+            self.assertNotIn("orca_terminal", hook.build_message(event, None, env), env)
+
     def test_question_tools_are_not_blocking(self):
         for tool in ("AskUserQuestion", "ExitPlanMode"):
             message = hook.build_message({"hook_event_name": "PermissionRequest", "tool_name": tool}, None)
