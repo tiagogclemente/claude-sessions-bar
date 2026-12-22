@@ -34,6 +34,10 @@ function runHook(event, env = {}) {
         launcher.setenv('CSB_SOCKET', env.socket ?? SOCKET, true);
         if (env.timeout)
             launcher.setenv('CSB_PERMISSION_TIMEOUT', String(env.timeout), true);
+        if (env.orcaTerminal)
+            launcher.setenv('ORCA_TERMINAL_HANDLE', env.orcaTerminal, true);
+        else
+            launcher.unsetenv('ORCA_TERMINAL_HANDLE');
         const proc = launcher.spawnv(['python3', '-I', HOOK]);
         const started = GLib.get_monotonic_time();
         proc.communicate_utf8_async(JSON.stringify(event), null, (p, res) => {
@@ -95,8 +99,10 @@ async function main() {
     await runHook({ ...base, hook_event_name: 'SessionStart', source: 'startup' });
     check(store.list().length === 1 && store.list()[0].project === 'projeto-a', 'SessionStart cria a sessão');
     check(store.list()[0].state === STATE.IDLE, 'sessão nova fica parada');
+    check(store.list()[0].orcaTerminal === '', 'sessão fora do Orca não tem terminal do Orca');
 
-    await runHook({ ...base, hook_event_name: 'UserPromptSubmit', prompt: 'corrija o teste' });
+    await runHook({ ...base, hook_event_name: 'UserPromptSubmit', prompt: 'corrija o teste' }, { orcaTerminal: 'term_abc-123' });
+    check(store.list()[0].orcaTerminal === 'term_abc-123', 'sessão aberta no Orca guarda o terminal, para o clique mostrá-la');
     check(store.list()[0].state === STATE.WORKING && store.list()[0].summary === 'corrija o teste', 'UserPromptSubmit: trabalhando, com o pedido');
 
     nextDecision = 'allow';
