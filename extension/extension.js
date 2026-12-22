@@ -1,5 +1,5 @@
 /* exported init, enable, disable */
-const { Clutter, Gio, GLib, GObject, Pango, St } = imports.gi;
+const { Clutter, Gio, GLib, GObject, Pango, Shell, St } = imports.gi;
 const Main = imports.ui.main;
 const MessageTray = imports.ui.messageTray;
 const PanelMenu = imports.ui.panelMenu;
@@ -49,9 +49,32 @@ function orcaCli() {
     return GLib.find_program_in_path('orca-ide');
 }
 
+/** Arquivo .desktop que o Orca instala; o StartupWMClass dele é `orca`. */
+const ORCA_DESKTOP_ID = 'orca-ide.desktop';
+
+/** Classes de janela do Orca, para quando o GNOME não liga a janela ao .desktop. */
+const ORCA_WM_CLASSES = ['orca', 'orca-ide'];
+
 /**
- * Pede ao Orca para mostrar o terminal da sessão (`orca-ide terminal switch`). Chama `onFail` com o
- * motivo quando não há CLI ou o Orca recusa, por exemplo porque o terminal já fechou.
+ * Traz a janela do Orca para a frente. O Orca roda como cliente Wayland, e no Wayland o GNOME não
+ * deixa uma janela pedir foco sozinha: o `terminal switch` troca a aba, mas a janela fica atrás. O
+ * gnome-shell pode ativar a janela, porque o clique da pessoa foi nele.
+ */
+function raiseOrca() {
+    const app = Shell.AppSystem.get_default().lookup_app(ORCA_DESKTOP_ID);
+    let windows = app ? app.get_windows() : [];
+    if (windows.length === 0) {
+        windows = global.display.get_tab_list(0, null)
+            .filter(w => ORCA_WM_CLASSES.includes((w.get_wm_class() || '').toLowerCase()));
+    }
+    if (windows.length > 0)
+        Main.activateWindow(windows[0]);
+}
+
+/**
+ * Pede ao Orca para mostrar o terminal da sessão (`orca-ide terminal switch`) e traz a janela dele
+ * para a frente. Chama `onFail` com o motivo quando não há CLI ou o Orca recusa, por exemplo porque
+ * o terminal já fechou.
  */
 function showInOrca(handle, onFail) {
     const cli = orcaCli();
@@ -65,8 +88,10 @@ function showInOrca(handle, onFail) {
         proc.communicate_utf8_async(null, null, (p, result) => {
             try {
                 const [, , stderr] = p.communicate_utf8_finish(result);
-                if (p.get_successful())
+                if (p.get_successful()) {
+                    raiseOrca();
                     return;
+                }
                 const code = (stderr || '').trim().split('\n')[0];
                 onFail(code === 'terminal_handle_stale' ? 'o terminal da sessão já fechou' : code || 'o Orca recusou');
             } catch (e) {
