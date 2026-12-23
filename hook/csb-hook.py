@@ -14,6 +14,7 @@ existisse e pergunta no terminal.
 
 import json
 import os
+import re
 import socket
 import sys
 
@@ -33,6 +34,8 @@ MAX_TEXT = 400
 NOT_INTERCEPTED_TOOLS = {"AskUserQuestion", "ExitPlanMode"}
 """Ferramentas cuja permissão tem resposta própria; o painel só avisa e o terminal responde."""
 
+# O handle que o Orca dá a cada terminal: "term_" e um id. Outro formato não sai do hook.
+ORCA_HANDLE = re.compile(r"term_[A-Za-z0-9-]{1,80}")
 DENY_MESSAGE = "A pessoa negou esta ação pelo painel do GNOME (Claude Sessions Bar)."
 
 
@@ -104,7 +107,14 @@ def find_claude_pid(start_pid, proc_root="/proc", max_depth=6):
     return None
 
 
-def build_message(event, claude_pid):
+def orca_terminal(env=None):
+    """Terminal do Orca onde a sessão roda, pelo ORCA_TERMINAL_HANDLE que o Orca põe na aba; "" fora do Orca."""
+    env = os.environ if env is None else env
+    handle = env.get("ORCA_TERMINAL_HANDLE", "")
+    return handle if ORCA_HANDLE.fullmatch(handle) else ""
+
+
+def build_message(event, claude_pid, env=None):
     """Monta a mensagem do protocolo a partir do evento que o Claude Code entregou."""
     name = event.get("hook_event_name", "")
     message = {
@@ -114,6 +124,9 @@ def build_message(event, claude_pid):
         "cwd": event.get("cwd", ""),
         "pid": claude_pid,
     }
+    terminal = orca_terminal(env)
+    if terminal:
+        message["orca_terminal"] = terminal
     if name == "UserPromptSubmit":
         message["prompt"] = truncate(event.get("prompt", ""), 200)
     elif name == "Notification":
@@ -191,7 +204,7 @@ def run(stdin, stdout, env=None, start_pid=None):
     if not isinstance(event, dict) or not event.get("hook_event_name"):
         return 0
     claude_pid = find_claude_pid(os.getppid() if start_pid is None else start_pid)
-    message = build_message(event, claude_pid)
+    message = build_message(event, claude_pid, env)
     blocking = message.get("blocking", False)
     answer = exchange(
         socket_path(env),
