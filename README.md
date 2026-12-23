@@ -17,6 +17,7 @@ Projeto independente. Não tem ligação com a Anthropic.
 - Mostra cada pedido de permissão com o comando e os botões **Permitir**, **Sempre**, **Negar** e **No terminal**.
 - Avisa quando o Claude termina ou pede permissão. Respeita o "Não perturbe" do GNOME.
 - Se a extensão estiver desligada ou ninguém responder em 5 minutos, o Claude Code pergunta no terminal, como sempre.
+- Ao bloquear a tela, o GNOME desliga a extensão. Os pedidos abertos voltam ao terminal, e as sessões continuam na lista depois do desbloqueio. Depois de sair e entrar de novo no GNOME, cada sessão volta à lista no próximo evento dela.
 
 ## Requisitos
 

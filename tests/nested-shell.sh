@@ -30,6 +30,7 @@ const _testPanel = () => Object.entries(extension._indicator._groups)
     .filter(([, g]) => g.group.visible).map(([state, g]) => state + ':' + g.count.text).join(',');
 enable = function () {
     _testEnable();
+    log('[csb-test] sessoes-ao-ligar=' + extension._store.list().length);
     let done = false;
     GLib.timeout_add(GLib.PRIORITY_DEFAULT, 300, () => {
         const store = extension._store;
@@ -109,6 +110,13 @@ case "$ANSWER" in
   *'"behavior": "allow"'*) echo "ok   clique em Permitir chegou ao hook" ;;
   *) echo "FALHOU resposta do hook: '$ANSWER'" ;;
 esac
+# O GNOME desliga as extensões ao bloquear a tela e as liga ao desbloquear.
+gdbus call --session --dest org.gnome.Shell --object-path /org/gnome/Shell \
+  --method org.gnome.Shell.Extensions.DisableExtension "$UUID" >/dev/null
+sleep 1
+gdbus call --session --dest org.gnome.Shell --object-path /org/gnome/Shell \
+  --method org.gnome.Shell.Extensions.EnableExtension "$UUID" >/dev/null
+for _ in $(seq 1 20); do [ -S "$SOCK" ] && break; sleep 0.5; done
 hook '{"hook_event_name":"SessionEnd","session_id":"s1","cwd":"/home/x/projeto-alfa"}'
 sleep 1
 gdbus call --session --dest org.gnome.Shell --object-path /org/gnome/Shell \
@@ -136,6 +144,10 @@ grep -q "barra-com-pedido=waiting:1,done:1$" "$OUT/shell.log" \
 grep -q "barra-depois-do-menu=working:1,idle:1$" "$OUT/shell.log" \
   && echo "ok   depois de ver o menu: 1 trabalhando e 1 parada" \
   || echo "FALHOU barra depois do menu: $(grep -o 'barra-depois-do-menu=.*' "$OUT/shell.log")"
+# Bloquear e desbloquear a tela não apaga as sessões: projeto-alfa e projeto-beta continuam.
+grep -q "sessoes-ao-ligar=2$" "$OUT/shell.log" \
+  && echo "ok   desligar e ligar (bloqueio de tela) mantém as 2 sessões" \
+  || echo "FALHOU sessões depois de religar: $(grep -o 'sessoes-ao-ligar=.*' "$OUT/shell.log" | tr '\n' ' ')"
 # Urgência do MessageTray: 1 = normal, 3 = crítica (a crítica fura o "Não perturbe").
 expected=3
 [ "${CSB_TEST_DND:-0}" = 1 ] && expected=1

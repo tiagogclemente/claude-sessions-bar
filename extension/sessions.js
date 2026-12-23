@@ -299,7 +299,36 @@ var SessionStore = class SessionStore {
         this._end(sessionId);
     }
 
-    /** Devolve todos os pedidos ao terminal; usado ao desligar a extensão. */
+    /**
+     * Devolve os pedidos abertos ao terminal e mantém as sessões. O GNOME desliga as extensões ao
+     * bloquear a tela; o socket fecha, então nenhum pedido pode ficar esperando um clique.
+     *
+     * @returns {number} quantos pedidos voltaram ao terminal
+     */
+    releasePending() {
+        let released = 0;
+        for (const session of this._sessions.values()) {
+            const pending = session.pending;
+            if (pending.length === 0)
+                continue;
+            session.pending = [];
+            session.notice = `${pending[pending.length - 1].tool}: veja o terminal`;
+            this._settle(session, STATE.WAITING);
+            for (const request of pending) {
+                try {
+                    request.respond('terminal');
+                } catch (e) {
+                    logError(e, '[Claude Sessions Bar] resposta a pedido ao desligar');
+                }
+                released++;
+            }
+        }
+        if (released > 0)
+            this.onChange();
+        return released;
+    }
+
+    /** Devolve todos os pedidos ao terminal e tira todas as sessões. */
     clear() {
         for (const id of [...this._sessions.keys()])
             this._end(id);
