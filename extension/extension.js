@@ -336,7 +336,9 @@ class SessionsIndicator extends PanelMenu.Button {
 /** Liga o estado, o servidor, o indicador e as notificações; `disable` desfaz tudo. */
 class Extension {
     enable() {
-        this._store = new SessionStore();
+        keptStore ??= new SessionStore();
+        this._store = keptStore;
+        this._store.prune();
         this._notifier = new Notifier();
         const resolve = (id, decision) => this._store.resolve(id, decision);
         this._indicator = new SessionsIndicator(this._store, resolve);
@@ -381,7 +383,11 @@ class Extension {
         }
     }
 
-    /** Devolve os pedidos abertos ao terminal antes de fechar o socket, e só então desmonta o resto. */
+    /**
+     * Devolve os pedidos abertos ao terminal antes de fechar o socket, e só então desmonta o resto.
+     * As sessões ficam em `keptStore`: o GNOME desliga a extensão a cada bloqueio de tela, e uma
+     * sessão parada só mandaria notícia de novo quando a pessoa voltasse a falar com ela.
+     */
     disable() {
         if (this._timer) {
             GLib.Source.remove(this._timer);
@@ -390,7 +396,7 @@ class Extension {
         if (this._store) {
             this._store.onEvent = () => {};
             this._store.onChange = () => {};
-            this._store.clear();
+            this._store.releasePending();
             this._store = null;
         }
         if (this._server) {
@@ -409,6 +415,13 @@ class Extension {
 }
 
 let extension = null;
+
+/**
+ * Sessões guardadas entre `disable` e `enable`. O GNOME não recarrega o código da extensão ao
+ * desligá-la e ligá-la de novo, então este valor sobrevive ao bloqueio de tela; some só ao sair da
+ * sessão do GNOME.
+ */
+let keptStore = null;
 
 function init() {
     extension = new Extension();

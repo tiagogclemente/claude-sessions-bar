@@ -159,6 +159,18 @@ async function main() {
     check(out.stdout === '' && out.ms < 5000, 'SessionEnd devolve o pedido aberto ao terminal');
     check(!store.list().some(s => s.id === 's2'), 'SessionEnd tira a sessão');
 
+    nextDecision = null;
+    const lockedRun = runHook({ ...bash, session_id: 's3', cwd: '/home/x/projeto-c' }, { timeout: 30 });
+    await sleep(600);
+    const sessionsBefore = store.list().length;
+    check(store.releasePending() === 1, 'bloqueio de tela: o pedido aberto volta ao terminal');
+    out = await lockedRun;
+    check(out.stdout === '' && out.ms < 5000, 'bloqueio de tela: o hook recebe a resposta sem esperar o tempo');
+    check(store.list().length === sessionsBefore, 'bloqueio de tela: as sessões continuam na lista');
+    const locked = store.list().find(s => s.id === 's3');
+    check(locked.pending.length === 0 && locked.state === STATE.WAITING, 'bloqueio de tela: a sessão fica esperando a pessoa no terminal');
+    check(store.releasePending() === 0, 'sem pedido aberto, nada volta ao terminal');
+
     const bad = await runHook({ nada: true });
     check(bad.status === 0 && bad.stdout === '', 'entrada inválida: hook sai 0');
 
